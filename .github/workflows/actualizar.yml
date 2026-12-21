@@ -1,0 +1,46 @@
+name: Actualizar datos
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  actualizar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Descargar datos
+        env:
+          FD_KEY: ${{ secrets.FD_KEY }}
+        run: |
+          mkdir -p data
+          python3 - <<'EOF'
+          import json, os, time, urllib.request
+          from datetime import datetime, timezone
+          KEY = os.environ["FD_KEY"]
+          COMPS = ["PD","PL","SA","BL1","FL1","CL","DED","PPL","ELC","BSA"]
+          def get(path):
+              req = urllib.request.Request("https://api.football-data.org/v4" + path, headers={"X-Auth-Token": KEY})
+              with urllib.request.urlopen(req) as r:
+                  return json.load(r)
+          for code in COMPS:
+              try:
+                  st = get(f"/competitions/{code}/standings")
+                  time.sleep(7)
+                  allm = get(f"/competitions/{code}/matches")
+                  time.sleep(7)
+                  total = next((s for s in st["standings"] if s["type"] == "TOTAL"), st["standings"][0])
+                  data = {"updated": datetime.now(timezone.utc).isoformat(), "table": total["table"], "matches": allm["matches"]}
+                  with open(f"data/{code}.json", "w", encoding="utf-8") as f:
+                      json.dump(data, f, ensure_ascii=False)
+                  print("OK", code)
+              except Exception as e:
+                  print("ERROR", code, e)
+          EOF
+      - name: Guardar cambios
+        run: |
+          git config user.name "actualizador"
+          git config user.email "actualizador@users.noreply.github.com"
+          git add data
+          git diff --cached --quiet || (git commit -m "Actualizar datos de partidos" && git push)

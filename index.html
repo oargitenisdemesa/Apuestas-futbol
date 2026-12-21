@@ -15,11 +15,9 @@ h2{font-size:1.1rem;margin:0 0 10px}
 .sub{color:var(--muted);margin:0 0 16px;font-size:.9rem}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:14px}
 label{display:block;font-size:.85rem;color:var(--muted);margin-bottom:4px}
-select,input{width:100%;padding:9px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font:inherit}
+select{width:100%;padding:9px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font:inherit}
 .row{display:grid;grid-template-columns:1fr;gap:12px}
 @media(min-width:600px){.row{grid-template-columns:1fr 1fr}}
-button{padding:9px 14px;border-radius:8px;border:0;background:var(--accent);color:var(--bg);font:inherit;cursor:pointer;font-weight:600}
-button.ghost{background:transparent;color:var(--accent);border:1px solid var(--line)}
 .msg{font-size:.9rem;color:var(--muted);min-height:1.2em;margin:10px 0 0}
 .err{color:var(--loss)}
 .warn{color:var(--warn);font-size:.9rem}
@@ -40,20 +38,7 @@ th:first-child,td:first-child{text-align:left}
 </head>
 <body>
 <h1>Análisis de partidos</h1>
-<p class="sub">Datos de football-data.org. Estimación orientativa, no garantiza ningún resultado.</p>
-
-<div class="card">
-  <div class="row">
-    <div>
-      <label for="key">Clave de API (football-data.org)</label>
-      <input id="key" type="password" placeholder="Pega tu X-Auth-Token">
-    </div>
-    <div style="display:flex;align-items:end;gap:8px">
-      <button id="saveKey">Guardar clave</button>
-      <button id="forget" class="ghost">Olvidar</button>
-    </div>
-  </div>
-</div>
+<p class="sub">Datos de football-data.org, actualizados automáticamente cada pocas horas. Estimación orientativa, no garantiza ningún resultado.</p>
 
 <div class="card">
   <div class="row">
@@ -83,38 +68,13 @@ th:first-child,td:first-child{text-align:left}
 <div id="out"></div>
 
 <script>
-const BASE = 'https://api.football-data.org/v4';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const label = t => esc(t.shortName || t.name);
 let cache = {};
-let key = '07fb9d0c1ca64a73a2e1f13320e46c82';
-try { key = localStorage.getItem('fd_key') || key; } catch(e) {}
-$('key').value = key;
 
-$('saveKey').onclick = () => {
-  key = $('key').value.trim();
-  try { localStorage.setItem('fd_key', key); } catch(e) {}
-  cache = {};
-  $('msg').textContent = 'Clave guardada.';
-  loadLeague($('league').value);
-};
-$('forget').onclick = () => {
-  try { localStorage.removeItem('fd_key'); } catch(e) {}
-  key = ''; $('key').value = ''; cache = {};
-  $('msg').textContent = 'Clave olvidada.';
-};
 $('league').onchange = () => loadLeague($('league').value);
 $('match').onchange = () => showMatch();
-
-async function api(path) {
-  if (!key) throw new Error('Falta la clave de API.');
-  const r = await fetch(BASE + path, { headers: { 'X-Auth-Token': key } });
-  if (r.status === 403) throw new Error('Clave no válida o esta competición no está en tu plan gratuito (403).');
-  if (r.status === 429) throw new Error('Límite de peticiones alcanzado (429). Espera un minuto.');
-  if (!r.ok) throw new Error('Error de la API: ' + r.status);
-  return r.json();
-}
 
 async function loadLeague(code) {
   $('match').disabled = true;
@@ -122,27 +82,26 @@ async function loadLeague(code) {
   $('out').innerHTML = '';
   try {
     if (!cache[code]) {
-      $('msg').textContent = 'Descargando datos de la competición…';
-      const [st, all] = await Promise.all([
-        api(`/competitions/${code}/standings`),
-        api(`/competitions/${code}/matches`)
-      ]);
-      const total = (st.standings || []).find(s => s.type === 'TOTAL') || st.standings[0];
-      const matches = all.matches || [];
+      $('msg').textContent = 'Cargando datos…';
+      const res = await fetch(`data/${code}.json?t=${Date.now()}`, { cache: 'no-store' });
+      if (!res.ok) throw new Error('Todavía no hay datos para esta competición. Revisa la ejecución de la actualización en GitHub Actions.');
+      const j = await res.json();
+      const matches = j.matches || [];
       const finished = matches.filter(m => m.status === 'FINISHED')
         .sort((a, b) => new Date(b.utcDate) - new Date(a.utcDate));
       const upcoming = matches.filter(m => ['SCHEDULED','TIMED','IN_PLAY','PAUSED'].includes(m.status))
         .sort((a, b) => new Date(a.utcDate) - new Date(b.utcDate));
-      cache[code] = { table: total ? total.table : [], finished, upcoming };
+      cache[code] = { table: j.table || [], finished, upcoming, updated: j.updated };
     }
     const c = cache[code];
     const opts = c.upcoming.slice(0, 100).map(m =>
       `<option value="${m.id}">${m.matchday ? 'J' + esc(m.matchday) + ' · ' : ''}${label(m.homeTeam)} - ${label(m.awayTeam)} · ${new Date(m.utcDate).toLocaleDateString('es-ES',{day:'2-digit',month:'short'})}</option>`
     ).join('');
+    const upd = c.updated ? ` Datos de ${new Date(c.updated).toLocaleString('es-ES',{dateStyle:'short',timeStyle:'short'})}.` : '';
     if (opts) {
       $('match').innerHTML = opts;
       $('match').disabled = false;
-      $('msg').textContent = `Competición cargada: ${c.finished.length} partidos jugados, ${c.upcoming.length} pendientes.`;
+      $('msg').textContent = `${c.finished.length} partidos jugados, ${c.upcoming.length} pendientes.${upd}`;
       showMatch();
     } else {
       $('match').innerHTML = '<option>No hay partidos próximos</option>';
@@ -291,7 +250,7 @@ function render(a) {
   <p class="small">Modelo orientativo basado en goles de la temporada actual (distribución de Poisson). No tiene en cuenta lesiones, alineaciones ni motivación. Apostar implica riesgo: decide con criterio propio.</p>`;
 }
 
-if (key) loadLeague($('league').value);
+loadLeague($('league').value);
 </script>
 </body>
 </html>

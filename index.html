@@ -107,7 +107,12 @@ async function loadLeague(code) {
         .sort((a, b) => new Date(b.utcDate) - new Date(a.utcDate));
       const upcoming = matches.filter(m => ['SCHEDULED','TIMED','IN_PLAY','PAUSED'].includes(m.status))
         .sort((a, b) => new Date(a.utcDate) - new Date(b.utcDate));
-      cache[code] = { table: j.table || [], finished, upcoming, updated: j.updated };
+      let odds = [];
+      try {
+        const ro = await fetch(`data/odds/${code}.json?t=${Date.now()}`, { cache: 'no-store' });
+        if (ro.ok) odds = (await ro.json()).events || [];
+      } catch (e) {}
+      cache[code] = { table: j.table || [], finished, upcoming, updated: j.updated, odds };
     }
     const c = cache[code];
     const opts = c.upcoming.slice(0, 100).map(m =>
@@ -129,12 +134,44 @@ async function loadLeague(code) {
   }
 }
 
+const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z]/g, '');
+const sameTeam = (a, b) => { a = norm(a); b = norm(b); return !!a && !!b && (a.includes(b) || b.includes(a)); };
+
+// Busca el evento de cuotas que corresponde al partido (por nombres de equipo).
+function findOdds(events, m) {
+  const names = t => [t.shortName, t.name].filter(Boolean);
+  return events.find(e =>
+    names(m.homeTeam).some(n => sameTeam(e.home_team, n)) &&
+    names(m.awayTeam).some(n => sameTeam(e.away_team, n)));
+}
+
+// Mejor cuota disponible entre las casas del evento (1X2 y más/menos 2,5 goles).
+function bestPrices(ev) {
+  const out = { H: null, D: null, A: null, O: null, U: null };
+  if (!ev) return out;
+  for (const b of ev.bookmakers || []) for (const mk of b.markets || []) {
+    if (mk.key === 'h2h') for (const o of mk.outcomes) {
+      if (o.name === ev.home_team) out.H = Math.max(out.H || 0, o.price);
+      else if (o.name === ev.away_team) out.A = Math.max(out.A || 0, o.price);
+      else if (/draw/i.test(o.name)) out.D = Math.max(out.D || 0, o.price);
+    }
+    if (mk.key === 'totals') for (const o of mk.outcomes) {
+      if (Number(o.point) !== 2.5) continue;
+      if (o.name === 'Over') out.O = Math.max(out.O || 0, o.price);
+      if (o.name === 'Under') out.U = Math.max(out.U || 0, o.price);
+    }
+  }
+  return out;
+}
+
 function showMatch() {
   try {
     const c = cache[$('league').value];
     const id = Number($('match').value);
     const m = c && c.upcoming.find(x => x.id === id);
     if (!m) return;
+    const bp = bestPrices(findOdds(c.odds || [], m));
+    ['H','D','A','O','U'].forEach(k => $('o' + k).value = bp[k] ? bp[k].toFixed(2) : '');
     const odds = {
       H: parseFloat($('oH').value) || 0,
       D: parseFloat($('oD').value) || 0,

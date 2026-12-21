@@ -10,6 +10,9 @@ jobs:
   actualizar:
     runs-on: ubuntu-latest
     steps:
+      - name: Obtener el repositorio
+        uses: actions/checkout@v4
+
       - name: Descargar datos de las competiciones
         env:
           FD_KEY: ${{ secrets.FD_KEY }}
